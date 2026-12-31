@@ -1,0 +1,44 @@
+name: SF2HD com sf2m7
+on: workflow_dispatch
+jobs:
+  build:
+    runs-on: windows-2022
+    steps:
+      - uses: actions/checkout@v4
+      - name: Baixar base e aplicar alteracoes
+        shell: pwsh
+        run: |
+          git clone --filter=blob:none https://github.com/fightcadeorg/fightcade-fbneo base
+          git -C base checkout b986cb7f2a4910aeee9d3da00ed69474d3e1e3c4
+          Expand-Archive fbneo.zip z
+          Copy-Item z/fbneo/cambios/archivos/* base -Recurse -Force
+      - name: Liberar o hack
+        working-directory: base
+        shell: python
+        run: |
+          import re,glob
+          n=0
+          for f in glob.glob('src/sf2hd/**/*.*',recursive=True)+['src/burner/gami.cpp']:
+              s=open(f,'rb').read()
+              s,k=re.subn(rb'strcmp\((BurnDrvGetTextA\(DRV_NAME\)|driver),\s*"sf2ce"\)',
+                  lambda m:b'(strcmp(%s,"sf2ce")&&strcmp(%s,"sf2amf3"))'%(m[1],m[1]),s)
+              if k: open(f,'wb').write(s); n+=k
+          p='src/burn/drv/capcom/d_cps1.cpp'
+          s=open(p,'rb').read()
+          a=s.index(b'Sf2amf3RomDesc[]'); b=s.index(b'STD_ROM_PICK(Sf2amf3)',a)
+          block,k=re.subn(rb'\t\{ "(6|8|9|10)\.amf".*\n',b'',s[a:b])
+          open(p,'wb').write(s[:a]+block+s[b:])
+          print(n,k); assert n==11 and k==4
+      - uses: microsoft/setup-msbuild@v2
+      - uses: ilammy/setup-nasm@v1
+      - name: Compilar
+        shell: pwsh
+        run: |
+          nuget install Microsoft.DXSDK.D3DX -OutputDirectory pkg -ExcludeVersion
+          $r = "$PWD/pkg/Microsoft.DXSDK.D3DX/build/native"
+          cd base
+          msbuild projectfiles/visualstudio-2015/fbneo_vs2015.sln /m /p:Configuration=Release /p:Platform=x86 /p:PlatformToolset=v143 /p:WindowsTargetPlatformVersion=10.0 "/p:ForceImportAfterCppTargets=$PWD/sf2hd-build-overrides.props" "/p:Sf2hdD3dxRoot=$r"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: emulador
+          path: base/build/*.exe
